@@ -1,0 +1,2 @@
+name = "game-of-life-lab"
+pages_build_output_dir = "public"

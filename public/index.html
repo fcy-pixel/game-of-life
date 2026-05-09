@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game of Life: Integrated Lab</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #111; color: #eee; margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        
+        /* Sidebar for all controls */
+        #sidebar { width: 300px; background: #222; border-right: 1px solid #444; padding: 20px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; }
+        
+        /* Main area for the big grid */
+        #viewport { flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #000; position: relative; }
+        
+        canvas { border: 1px solid #333; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+        h2, h3 { margin: 0; color: var(--accent, #00ff88); }
+        .group { border-top: 1px solid #333; pt-15px; display: flex; flex-direction: column; gap: 8px; padding-top: 15px; }
+        
+        input, button { background: #333; border: 1px solid #555; color: white; padding: 8px; border-radius: 4px; font-size: 14px; }
+        button { cursor: pointer; background: #444; font-weight: bold; transition: 0.2s; }
+        button:hover { background: #555; border-color: #00ff88; }
+        .primary-btn { background: #00ff88; color: #000; border: none; }
+        .primary-btn:hover { background: #00cc6e; }
+
+        .label-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #aaa; }
+        #designerCanvas { background: #000; cursor: crosshair; margin: 0 auto; }
+        
+        .status-bar { position: absolute; top: 10px; left: 10px; pointer-events: none; background: rgba(0,0,0,0.6); padding: 5px 10px; border-radius: 4px; font-size: 12px; }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <h2>Life Lab</h2>
+        
+        <div class="group">
+            <div class="label-row"><span>Cell Color</span></div>
+            <input type="color" id="cellColor" value="#00ff88">
+        </div>
+
+        <div class="group">
+            <div class="label-row"><span>Big Grid (Cols x Rows)</span></div>
+            <div style="display: flex; gap: 5px;">
+                <input type="number" id="mainCols" value="100">
+                <input type="number" id="mainRows" value="70">
+            </div>
+            <button onclick="resizeMain()">Apply New Size</button>
+        </div>
+
+        <div class="group">
+            <div class="label-row"><span>Pattern Designer</span></div>
+            <div class="label-row"><span>Size: <input type="number" id="designSize" value="10" style="width: 50px;" onchange="resizeDesigner()"></span></div>
+            <canvas id="designerCanvas"></canvas>
+            <button class="primary-btn" onclick="injectPattern()">Inject Randomly</button>
+            <button onclick="clearDesigner()">Clear Designer</button>
+        </div>
+
+        <div class="group">
+            <button id="playBtn" class="primary-btn" onclick="toggleSim()">START SIMULATION</button>
+            <button onclick="resetMain()">Clear Big Grid</button>
+        </div>
+        
+        <div style="font-size: 11px; color: #666; line-height: 1.4;">
+            <b>TIP:</b> You can click and drag directly on the <b>Big Grid</b> to draw while it's running!
+        </div>
+    </div>
+
+    <div id="viewport">
+        <div class="status-bar" id="stats">Pop: 0 | Gen: 0</div>
+        <canvas id="mainCanvas"></canvas>
+    </div>
+
+<script>
+    let COLS, ROWS, DESIGN_N;
+    const CELL_SIZE = 10;
+    let grid, designerPattern;
+    let isRunning = false;
+    let generation = 0;
+
+    const mCanvas = document.getElementById('mainCanvas');
+    const mCtx = mCanvas.getContext('2d');
+    const dCanvas = document.getElementById('designerCanvas');
+    const dCtx = dCanvas.getContext('2d');
+    const colorPicker = document.getElementById('cellColor');
+
+    // --- INITIALIZE ---
+    function init() {
+        resizeMain();
+        resizeDesigner();
+        addDrawingListeners();
+        animate();
+    }
+
+    function resizeMain() {
+        COLS = parseInt(document.getElementById('mainCols').value);
+        ROWS = parseInt(document.getElementById('mainRows').value);
+        mCanvas.width = COLS * CELL_SIZE;
+        mCanvas.height = ROWS * CELL_SIZE;
+        grid = Array(COLS).fill().map(() => Array(ROWS).fill(0));
+        generation = 0;
+        drawMain();
+    }
+
+    function resizeDesigner() {
+        DESIGN_N = parseInt(document.getElementById('designSize').value);
+        dCanvas.width = 150; // Fixed UI size
+        dCanvas.height = 150;
+        designerPattern = Array(DESIGN_N).fill().map(() => Array(DESIGN_N).fill(0));
+        drawDesigner();
+    }
+
+    // --- INTERACTION ---
+    function addDrawingListeners() {
+        let isDrawing = false;
+
+        const handleDraw = (e, canvas, data, sizeVar, isDesigner) => {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            const cellSize = canvas.width / sizeVar;
+            const i = Math.floor(x / cellSize);
+            const j = Math.floor(y / (canvas.height / sizeVar));
+
+            if (i >= 0 && i < sizeVar && j >= 0 && j < (isDesigner ? sizeVar : ROWS)) {
+                data[i][j] = 1; // Always draw 'alive' on drag
+                isDesigner ? drawDesigner() : drawMain();
+            }
+        };
+
+        // Big Grid Drawing
+        mCanvas.addEventListener('mousedown', () => isDrawing = true);
+        window.addEventListener('mouseup', () => isDrawing = false);
+        mCanvas.addEventListener('mousemove', (e) => {
+            if (isDrawing) handleDraw(e, mCanvas, grid, COLS, false);
+        });
+        mCanvas.addEventListener('click', (e) => handleDraw(e, mCanvas, grid, COLS, false));
+
+        // Designer Drawing
+        dCanvas.addEventListener('mousedown', (e) => {
+            const rect = dCanvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            const cellSize = dCanvas.width / DESIGN_N;
+            const i = Math.floor(x / cellSize);
+            const j = Math.floor(y / cellSize);
+            designerPattern[i][j] = designerPattern[i][j] ? 0 : 1;
+            drawDesigner();
+        });
+    }
+
+    // --- GAME LOGIC ---
+    function nextGen() {
+        let next = Array(COLS).fill().map(() => Array(ROWS).fill(0));
+        let population = 0;
+        for (let x = 0; x < COLS; x++) {
+            for (let y = 0; y < ROWS; y++) {
+                let neighbors = 0;
+                for(let i=-1; i<2; i++) {
+                    for(let j=-1; j<2; j++) {
+                        if(i===0 && j===0) continue;
+                        let nx = (x + i + COLS) % COLS;
+                        let ny = (y + j + ROWS) % ROWS;
+                        neighbors += grid[nx][ny];
+                    }
+                }
+                if (grid[x][y] === 1 && (neighbors === 2 || neighbors === 3)) next[x][y] = 1;
+                else if (grid[x][y] === 0 && neighbors === 3) next[x][y] = 1;
+                
+                if(next[x][y]) population++;
+            }
+        }
+        grid = next;
+        generation++;
+        document.getElementById('stats').innerText = `Pop: ${population} | Gen: ${generation}`;
+    }
+
+    // --- RENDER ---
+    function drawMain() {
+        mCtx.fillStyle = '#000';
+        mCtx.fillRect(0, 0, mCanvas.width, mCanvas.height);
+        mCtx.fillStyle = colorPicker.value;
+        for (let x = 0; x < COLS; x++) {
+            for (let y = 0; y < ROWS; y++) {
+                if (grid[x][y]) {
+                    mCtx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE - 0.5, CELL_SIZE - 0.5);
+                }
+            }
+        }
+    }
+
+    function drawDesigner() {
+        const cellSize = dCanvas.width / DESIGN_N;
+        dCtx.fillStyle = '#000';
+        dCtx.fillRect(0, 0, dCanvas.width, dCanvas.height);
+        dCtx.strokeStyle = '#222';
+        for (let i = 0; i < DESIGN_N; i++) {
+            for (let j = 0; j < DESIGN_N; j++) {
+                dCtx.strokeRect(i * cellSize, j * cellSize, cellSize, cellSize);
+                if (designerPattern[i][j]) {
+                    dCtx.fillStyle = colorPicker.value;
+                    dCtx.fillRect(i * cellSize + 1, j * cellSize + 1, cellSize - 2, cellSize - 2);
+                }
+            }
+        }
+    }
+
+    function toggleSim() {
+        isRunning = !isRunning;
+        document.getElementById('playBtn').innerText = isRunning ? "PAUSE" : "START SIMULATION";
+        document.getElementById('playBtn').style.background = isRunning ? "#ff4444" : "#00ff88";
+    }
+
+    function injectPattern() {
+        const startX = Math.floor(Math.random() * (COLS - DESIGN_N));
+        const startY = Math.floor(Math.random() * (ROWS - DESIGN_N));
+        for (let i = 0; i < DESIGN_N; i++) {
+            for (let j = 0; j < DESIGN_N; j++) {
+                if (designerPattern[i][j]) {
+                    grid[(startX + i) % COLS][(startY + j) % ROWS] = 1;
+                }
+            }
+        }
+        drawMain();
+    }
+
+    function clearDesigner() {
+        designerPattern = Array(DESIGN_N).fill().map(() => Array(DESIGN_N).fill(0));
+        drawDesigner();
+    }
+
+    function resetMain() {
+        grid = Array(COLS).fill().map(() => Array(ROWS).fill(0));
+        generation = 0;
+        drawMain();
+    }
+
+    function animate() {
+        if (isRunning) {
+            nextGen();
+            drawMain();
+        }
+        setTimeout(() => requestAnimationFrame(animate), 50);
+    }
+
+    init();
+</script>
+</body>
+</html>
